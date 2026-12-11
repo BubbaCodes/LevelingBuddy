@@ -110,6 +110,9 @@ public static class LevelingMath
 
     public static bool ModelsRoulette(uint id) => id <= byte.MaxValue && RouletteFractions.ContainsKey((byte)id);
 
+    // BattleClassIndex is -1 for jobs such as Bard that share EXP with a base class.
+    public static bool IsCombatRole(int role) => role is >= 1 and <= 4;
+
     public static int ArmouryPercent(PlayerProgress player) =>
         player.IsCombat && !player.IsLimited && player.Level < player.HighestCombatLevel
             ? player.Level < 90 ? 100 : 50

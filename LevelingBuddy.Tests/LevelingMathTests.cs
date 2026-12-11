@@ -263,6 +263,37 @@ public sealed class LevelingMathTests
         Assert.Empty(LevelingMath.Rank(Player() with { Cap = 110 }, [], roulettes, default, true));
     }
 
+    [Theory]
+    [InlineData(23u, "Bard", 3)]
+    [InlineData(19u, "Paladin", 1)]
+    [InlineData(20u, "Monk", 2)]
+    [InlineData(28u, "Scholar", 4)]
+    public void SharedExpCombatJobsReceiveDutyRecommendations(uint jobId, string name, int role)
+    {
+        var player = Player() with
+        {
+            JobId = jobId,
+            JobName = name,
+            IsCombat = LevelingMath.IsCombatRole(role),
+        };
+        DutyReward[] duties = [new(1, "Dungeon", 91, 92, 630, true, new uint[] { 1000 })];
+        var recommendation = Assert.Single(LevelingMath.Rank(player, duties, [], default, true));
+        Assert.Equal(1500, recommendation.LowExp);
+        Assert.True(player.CanRecommend);
+    }
+
+    [Fact]
+    public void NoncombatRolesAndLimitedJobsRemainExcluded()
+    {
+        var crafter = Player() with { IsCombat = LevelingMath.IsCombatRole(0) };
+        var limited = Player() with { IsCombat = LevelingMath.IsCombatRole(3), IsLimited = true };
+        DutyReward[] duties = [new(1, "Dungeon", 91, 92, 630, true, new uint[] { 1000 })];
+        Assert.Empty(LevelingMath.Rank(crafter, duties, [], default, true));
+        Assert.Empty(LevelingMath.Rank(limited, duties, [], default, true));
+        Assert.Equal(0, LevelingMath.ArmouryPercent(crafter));
+        Assert.Equal(0, LevelingMath.ArmouryPercent(limited));
+    }
+
     [Fact]
     public void RemainingAndRepeatCountsHandleExactBoundaries()
     {

@@ -37,14 +37,14 @@ internal sealed unsafe class GameReader(IDataManager data, IObjectTable objects)
         var highest = level;
         foreach (var other in data.GetExcelSheet<ClassJob>())
         {
-            if (other.BattleClassIndex < 0 || other.IsLimitedJob || other.ExpArrayIndex < 0 ||
+            if (!LevelingMath.IsCombatRole(other.Role) || other.IsLimitedJob || other.ExpArrayIndex < 0 ||
                 other.ExpArrayIndex >= state->ClassJobLevels.Length)
                 continue;
             highest = Math.Max(highest, state->ClassJobLevels[other.ExpArrayIndex]);
         }
         var progress = new PlayerProgress(job.RowId, job.Name.ToString(), level,
             state->GetCurrentClassJobMaxLevel(), state->GetCurrentClassJobExp(),
-            state->GetCurrentClassJobNeededExp(), job.BattleClassIndex >= 0, job.IsLimitedJob,
+            state->GetCurrentClassJobNeededExp(), LevelingMath.IsCombatRole(job.Role), job.IsLimitedJob,
             highest, ui->CurrentItemLevel, state->IsLevelSynced ? state->SyncedLevel : null);
         var duties = new List<DutyReward>();
         var dailyDuties = new List<RouletteReward>();

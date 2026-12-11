@@ -5,7 +5,7 @@
     "Description": "Track job EXP in a compact light/dark window, detect food, FC bonuses and EXP jewelry, and compare estimated EXP per duty completion. Roulette rewards are approximate; live-game validation is still needed.",
     "Punchline": "Plan your next level from your Character window.",
     "InternalName": "LevelingBuddy",
-    "AssemblyVersion": "0.2.0.0",
+    "AssemblyVersion": "0.2.1.0",
     "IconUrl": "https://raw.githubusercontent.com/BubbaCodes/LevelingBuddy/main/images/icon.png",
     "RepoUrl": "https://github.com/BubbaCodes/LevelingBuddy",
     "ApplicableVersion": "any",

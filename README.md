@@ -109,6 +109,9 @@ that amount to avoid double-counting it now that detection is automatic.**
 
 Armoury is +100% below level 90 or +50% at 90+, provided another standard combat
 class/job is higher. Shared class/job EXP is read through the game's own API.
+Combat eligibility and highest-combat-job detection use the class/job's combat
+role, not `BattleClassIndex`: jobs sharing EXP with a base class, including Bard,
+have no separate battle-class index but still receive duty recommendations.
 
 Heat of Battle's active status parameter supplies the 5%, 10%, or 15% strength.
 The FC action and Squadron Battle Manual do not stack: the strongest active
@@ -210,13 +213,13 @@ Update the project version and the matching four-component `AssemblyVersion`
 in `repo.json` together. Run the tests and Release build above, then:
 
 ```powershell
-.\ValidateRelease.ps1 -Tag v0.2.0
-git tag -a v0.2.0 -m "Release Leveling Buddy 0.2.0"
+.\ValidateRelease.ps1 -Tag v0.2.1
+git tag -a v0.2.1 -m "Release Leveling Buddy 0.2.1"
 git push origin main
-git push origin v0.2.0
+git push origin v0.2.1
 ```
 
-Use the new version instead of `0.2.0` for subsequent releases. The tag workflow
+Use the new version instead of `0.2.1` for subsequent releases. The tag workflow
 tests, builds, validates the feed against the packaged manifest, and publishes
 `LevelingBuddy.zip` as a GitHub release asset. The custom repository's stable
 download URLs resolve to the latest published release. The public icon is
