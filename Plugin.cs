@@ -4,6 +4,8 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Command;
 using Dalamud.IoC;
+using Dalamud.Interface.ManagedFontAtlas;
+using Dalamud.Interface.Textures;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -20,9 +22,12 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] private static IObjectTable Objects { get; set; } = null!;
     [PluginService] private static ICondition Conditions { get; set; } = null!;
     [PluginService] private static IPluginLog Log { get; set; } = null!;
+    [PluginService] private static ITextureProvider Textures { get; set; } = null!;
 
     private readonly Configuration config;
     private readonly GameReader reader;
+    private readonly InventoryFoodNavigator foodNavigator;
+    private readonly IFontHandle smallFont;
     private readonly CharacterWindowFollow follow = new();
     private LevelingSnapshot? snapshot;
     private IReadOnlyList<Recommendation> recommendations = Array.Empty<Recommendation>();
@@ -40,6 +45,10 @@ public sealed class Plugin : IDalamudPlugin
             Interface.SavePluginConfig(config);
         }
         reader = new(Data, Objects);
+        foodNavigator = new(GameGui, Log);
+        smallFont = Interface.UiBuilder.FontAtlas.NewDelegateFontHandle(toolkit =>
+            toolkit.OnPreBuild(pre => toolkit.Font = pre.AddDalamudDefaultFont(
+                Interface.UiBuilder.FontDefaultSizePx * 0.85f, null)));
         Commands.AddHandler("/levelbuddy", new CommandInfo((_, _) => Toggle())
         {
             HelpMessage = "Open or close Leveling Buddy.",
@@ -59,6 +68,7 @@ public sealed class Plugin : IDalamudPlugin
     private void OnLogout(int type, int code)
     {
         follow.Reset();
+        foodNavigator.Reset();
         snapshot = null;
         recommendations = Array.Empty<Recommendation>();
         selected = null;
@@ -70,6 +80,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         if (!ClientState.IsLoggedIn)
             return;
+        foodNavigator.Update();
         var character = GameGui.GetAddonByName("Character");
         follow.Observe(!character.IsNull && character.IsVisible, config.FollowCharacterWindow);
         if (!follow.IsOpen)
@@ -77,7 +88,18 @@ public sealed class Plugin : IDalamudPlugin
         if (DateTime.UtcNow >= nextRefresh)
             Refresh();
 
-        ImGui.SetNextWindowSize(new Vector2(740, 540), ImGuiCond.FirstUseEver);
+        var scale = ImGui.GetIO().FontGlobalScale;
+        ImGui.SetNextWindowSize(new Vector2(480, 440) * scale,
+            config.LayoutRevision < 1 ? ImGuiCond.Always : ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSizeConstraints(new Vector2(390, 340) * scale, new Vector2(float.MaxValue));
+        if (config.LayoutRevision < 1)
+        {
+            config.LayoutRevision = 1;
+            Interface.SavePluginConfig(config);
+        }
+        PushTheme();
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14, 12) * scale);
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(8, 6) * scale);
         var open = follow.IsOpen;
         var drawContents = ImGui.Begin("Leveling Buddy###LevelingBuddy", ref open);
         follow.IsOpen = open;
@@ -98,20 +120,24 @@ public sealed class Plugin : IDalamudPlugin
                 return;
             }
             DrawProgress(snapshot.Player);
+            DrawBuffs();
+            if (snapshot == null)
+                return;
             DrawEquipmentBonuses();
+            ImGui.Spacing();
             if (ImGui.BeginTabBar("LevelingTabs"))
             {
-                if (ImGui.BeginTabItem("Recommended duties"))
+                if (ImGui.BeginTabItem("Duties"))
                 {
                     DrawRecommendations();
                     ImGui.EndTabItem();
                 }
-                if (ImGui.BeginTabItem("Bonuses & settings"))
+                if (ImGui.BeginTabItem("Settings"))
                 {
                     DrawSettings();
                     ImGui.EndTabItem();
                 }
-                if (ImGui.BeginTabItem("Estimate details"))
+                if (ImGui.BeginTabItem("Details"))
                 {
                     DrawDetails();
                     ImGui.EndTabItem();
@@ -122,6 +148,8 @@ public sealed class Plugin : IDalamudPlugin
         finally
         {
             ImGui.End();
+            ImGui.PopStyleVar(2);
+            ImGui.PopStyleColor(ThemeColorCount);
         }
     }
 
@@ -133,8 +161,8 @@ public sealed class Plugin : IDalamudPlugin
             snapshot = reader.Read();
             recommendations = snapshot == null ? Array.Empty<Recommendation>() :
                 LevelingMath.Rank(snapshot.Player, snapshot.Duties, snapshot.Roulettes,
-                    new(config.UseFood ? config.RareFood ? 4 : 3 : 0,
-                        config.AssumeRested, config.OtherCombatBonusPercent), config.IncludeFrontline,
+                    new(config.UseFood ? snapshot.FoodPercent : 0,
+                        config.AssumeRested, config.OtherCombatBonusPercent, snapshot.CompanyPercent), config.IncludeFrontline,
                     snapshot.EquipmentBonuses);
             if (selected == null || !ContainsSelection())
                 selected = recommendations.Count == 0 ? null :
@@ -167,9 +195,9 @@ public sealed class Plugin : IDalamudPlugin
             ImGui.TextUnformatted("This class/job is at its current level cap.");
         else if (player.RequiredExp > 0)
         {
-            ImGui.TextUnformatted($"{player.CurrentExp:N0} / {player.RequiredExp:N0} EXP - {player.Remaining:N0} to next level");
+            ImGui.TextUnformatted($"{player.Remaining:N0} EXP to next level");
             ImGui.ProgressBar((float)Math.Clamp((double)player.CurrentExp / player.RequiredExp, 0, 1),
-                new Vector2(-1, 0));
+                new Vector2(-1, 0), $"{player.CurrentExp:N0} / {player.RequiredExp:N0}");
         }
         else
             ImGui.TextUnformatted("Next-level EXP is unavailable; recommendations are disabled.");
@@ -191,10 +219,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         if (!player.CanRecommend)
             return;
-        ImGui.TextWrapped("Ranked by estimated EXP per completion (range midpoint), not speed. Roulette ranges overlap; the top result is not a guaranteed winner.");
-        ImGui.TextUnformatted($"Food assumption: {(config.UseFood ? config.RareFood ? "+4%" : "+3%" : "off")} | Armoury: +{LevelingMath.ArmouryPercent(player)}%");
-        if (config.UseFood && !snapshot.FoodActive)
-            ImGui.TextWrapped("Food is included in the plan, but Well Fed is not active. Eat before entering.");
+        Note("Most EXP per completion, not speed. Roulette ranges are approximate.");
         if (snapshot.Unsynced || snapshot.ExplorerMode)
             ImGui.TextWrapped("WARNING: Unrestricted Party / Explorer Mode is enabled. These estimates assume a normal synced run; review Duty Finder settings.");
         if (recommendations.Count == 0)
@@ -202,11 +227,14 @@ public sealed class Plugin : IDalamudPlugin
             ImGui.TextWrapped("No modeled duties are eligible. Check unlocks, gear, and daily rewards. Older over-synced dungeons are omitted because their EXP penalty is not modeled.");
             return;
         }
-        if (ImGui.BeginTable("Duties", 3, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg))
+        var tableHeight = Math.Max(80 * ImGui.GetIO().FontGlobalScale,
+            ImGui.GetContentRegionAvail().Y - 100 * ImGui.GetIO().FontGlobalScale);
+        if (ImGui.BeginTable("Duties", 2, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags.ScrollY, new Vector2(0, tableHeight)))
         {
             ImGui.TableSetupColumn("Duty", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("Estimated EXP / run");
-            ImGui.TableSetupColumn("Runs to next level*");
+            ImGui.TableSetupColumn("EXP / run", ImGuiTableColumnFlags.WidthFixed, 175 * ImGui.GetIO().FontGlobalScale);
+            ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableHeadersRow();
             foreach (var row in recommendations)
             {
@@ -216,13 +244,10 @@ public sealed class Plugin : IDalamudPlugin
                 if (ImGui.Selectable(row.Name, selected == (row.Id, row.IsRoulette),
                     ImGuiSelectableFlags.SpanAllColumns))
                     selected = (row.Id, row.IsRoulette);
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(row.Name);
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(row.LowExp == row.HighExp ? $"~{row.LowExp:N0}" : $"~{row.LowExp:N0} - {row.HighExp:N0}");
-                ImGui.TableNextColumn();
-                if (row.IsRoulette)
-                    ImGui.TextUnformatted(player.Remaining <= row.LowExp ? "Likely 1" : "1 daily bonus only");
-                else
-                    ImGui.TextUnformatted($"~{LevelingMath.RunsToNextLevel(player.Remaining, row.LowExp)}");
                 ImGui.PopID();
             }
             ImGui.EndTable();
@@ -231,45 +256,75 @@ public sealed class Plugin : IDalamudPlugin
         {
             if (selected != (row.Id, row.IsRoulette))
                 continue;
-            ImGui.TextWrapped(row.Basis);
-            ImGui.TextUnformatted(row.IsRoulette
-                ? "Jewelry is not added to the coarse roulette range; the eligible boss portion is unknown."
-                : $"Equipped jewelry included for this duty: +{row.EquipmentPercent}% boss EXP");
+            Note(row.IsRoulette
+                ? "Daily reward: one bonus only. Food, FC and jewelry are not added to this range."
+                : $"~{LevelingMath.RunsToNextLevel(player.Remaining, row.LowExp)} run(s) to next level; jewelry +{row.EquipmentPercent}% included.");
             var blocked = ClientState.IsPvP || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty] ||
                 Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat];
             ImGui.BeginDisabled(blocked);
-            if (ImGui.Button("Open selected duty in Duty Finder"))
+            if (ImGui.Button("Open selected duty"))
                 OpenDuty(row);
             ImGui.EndDisabled();
             if (blocked)
                 ImGui.TextUnformatted("Leave combat / your current duty before opening Duty Finder.");
             break;
         }
-        ImGui.TextWrapped("You choose Register and Commence in the game. This plugin never queues automatically.");
-        ImGui.TextWrapped("*Dungeon repeat counts assume unchanged bonuses through the next level. Roulette daily bonuses are never multiplied across repeats.");
+        Note("You choose Register / Commence. No automatic queueing.");
     }
 
     private void DrawEquipmentBonuses()
     {
-        if (!ImGui.CollapsingHeader("Equipped EXP jewelry", ImGuiTreeNodeFlags.DefaultOpen))
-            return;
         var player = snapshot!.Player;
         if (snapshot.EquipmentBonuses.Count == 0)
         {
-            ImGui.TextUnformatted("No supported EXP-bonus jewelry equipped.");
+            Note("No EXP jewelry equipped.");
             return;
         }
         var total = player.IsCombat
             ? EquipmentExperience.PercentAtLevel(snapshot.EquipmentBonuses, player.EffectiveLevel)
             : 0;
-        ImGui.TextUnformatted($"Current battle EXP jewelry bonus: +{total}% (effective level {player.EffectiveLevel})");
         foreach (var item in snapshot.EquipmentBonuses)
         {
             var status = !player.IsCombat ? "not applied to this class"
                 : player.EffectiveLevel <= item.MaxLevel ? "active" : "inactive - above level limit";
-            ImGui.TextWrapped($"{item.Name}: +{item.Percent}% through level {item.MaxLevel} - {status}");
+            var texture = Textures.GetFromGameIcon(new GameIconLookup(item.IconId)).GetWrapOrEmpty();
+            ImGui.Image(texture.Handle, new Vector2(28) * ImGui.GetIO().FontGlobalScale);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"{item.Name}\n+{item.Percent}% through level {item.MaxLevel}\n{status}");
+            ImGui.SameLine();
         }
-        ImGui.TextWrapped("Actual equipped items only; glamour appearances do not count. Duty estimates check the projected duty level, not your current sync.");
+        ImGui.TextUnformatted($"Jewelry +{total}%");
+    }
+
+    private void DrawBuffs()
+    {
+        ImGui.TextUnformatted($"Food +{snapshot!.FoodPercent}%  |  FC / manual +{snapshot.CompanyPercent}%  |  Armoury +{LevelingMath.ArmouryPercent(snapshot.Player)}%");
+        if (snapshot.FoodPercent == 0)
+        {
+            var food = snapshot.BestFood;
+            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.65f, 0.08f, 0.09f, 1));
+            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.8f, 0.12f, 0.13f, 1));
+            ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.5f, 0.05f, 0.06f, 1));
+            ImGui.PushStyleColor(ImGuiCol.Text, Vector4.One);
+            ImGui.BeginDisabled(!snapshot.FoodInventoryReady);
+            var label = !snapshot.FoodInventoryReady ? "Waiting for food inventory..."
+                : food == null ? "No EXP food - open inventory"
+                : $"Find leveling food (+{food.Percent}% EXP)";
+            if (ImGui.Button(label))
+            {
+                Refresh();
+                if (snapshot is { FoodInventoryReady: true } current)
+                    foodNavigator.Open(current.BestFood);
+            }
+            ImGui.EndDisabled();
+            ImGui.PopStyleColor(4);
+            if (food != null && ImGui.IsItemHovered())
+                ImGui.SetTooltip($"{food.Name}{(food.HighQuality ? " (HQ)" : "")}\n+{food.Percent}% EXP; battle stats are not considered.");
+        }
+        if (foodNavigator.Notice is { } notice)
+            Note(notice);
+        if (!config.UseFood && snapshot is { FoodPercent: > 0 })
+            Note("Active food is excluded from estimates in Settings.");
     }
 
     private unsafe void OpenDuty(Recommendation row)
@@ -304,6 +359,13 @@ public sealed class Plugin : IDalamudPlugin
     private void DrawSettings()
     {
         var changed = false;
+        var dark = config.DarkTheme;
+        if (ImGui.Checkbox("Dark theme", ref dark))
+        {
+            config.DarkTheme = dark;
+            changed = true;
+        }
+        ImGui.Spacing();
         var auto = config.FollowCharacterWindow;
         if (ImGui.Checkbox("Open and close with the Character window", ref auto))
         {
@@ -317,31 +379,28 @@ public sealed class Plugin : IDalamudPlugin
             changed = true;
         }
         var food = config.UseFood;
-        if (ImGui.Checkbox("Include food in dungeon estimates", ref food))
+        if (ImGui.Checkbox("Include detected food EXP", ref food))
         {
             config.UseFood = food;
             changed = true;
         }
-        var rare = config.RareFood;
-        if (ImGui.Checkbox("Use rare event food (+4% instead of +3%)", ref rare))
-        {
-            config.RareFood = rare;
-            changed = true;
-        }
-        ImGui.TextWrapped("Food is a planning choice, not auto-consumption. Well Fed confirms a meal is active, not its EXP percentage or remaining coverage.");
+        Note("Uses the active meal's actual EXP percentage, including rare +4% food. No food consumption or full-run duration guarantee.");
+        ImGui.Spacing();
         var rested = config.AssumeRested;
-        if (ImGui.Checkbox("Assume rested EXP lasts for the whole run (+50%)", ref rested))
+        if (ImGui.Checkbox("Assume full-run rested EXP (+50%)", ref rested))
         {
             config.AssumeRested = rested;
             changed = true;
         }
         var other = config.OtherCombatBonusPercent;
-        if (ImGui.InputInt("Other additive combat EXP bonus (%)", ref other))
+        ImGui.SetNextItemWidth(100 * ImGui.GetIO().FontGlobalScale);
+        if (ImGui.InputInt("Other bonus (%)", ref other))
         {
             config.OtherCombatBonusPercent = Math.Clamp(other, 0, 1000);
             changed = true;
         }
-        ImGui.TextWrapped("Supported EXP jewelry is detected automatically. Do not enter it here or double-count armoury, food, or rested. Enter only other applicable additive combat bonuses; other gear and multiplicative Road-to bonuses are not detected or modeled.");
+        Note("Do not enter jewelry, FC / Squadron Battle Manual, armoury, food or rested here: these are already included. Remove any previously entered FC/manual amount. Road-to multipliers are not modeled.");
+        ImGui.Spacing();
         var frontline = config.IncludeFrontline;
         if (ImGui.Checkbox("Include daily Frontline (PvP)", ref frontline))
         {
@@ -355,15 +414,69 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private static void DrawDetails()
+    private void DrawDetails()
     {
-        ImGui.TextWrapped("EXP remaining comes from the current class/job's player state, including shared class/job EXP. Job changes, equipped gear changes, and rewards refresh within 0.5 seconds while open.");
-        ImGui.TextWrapped("Dungeon estimates sum game-data boss payouts once, rounding down per boss after additive bonuses. Only unlocked, level-appropriate dungeons within their sync range and your item level are ranked. Overlevel penalties are not guessed.");
-        ImGui.TextWrapped("Armoury is automatic: +100% below level 90, +50% at 90+, when another standard combat job is higher. Equipped EXP jewelry stacks additively and uses inclusive level limits, including level sync. Jewelry, food, rested and other selected bonuses apply only to dungeon boss EXP.");
-        ImGui.TextWrapped("Roulette ranges are coarse historical observations, not live server reward calculations or statistical confidence intervals. They include the daily reward and normal duty EXP, so no boss EXP is added again. Selected food/bonuses do not change these ranges because the eligible boss portion is unknown.");
-        ImGui.TextWrapped("Completed daily roulettes are read from the game and omitted, including after daily reset. Modeled: Leveling, High-level Dungeons, Main Scenario, Trials, Alliance Raids, Normal Raids and Frontline. Guildhests, mentor, cap roulettes, deep dungeons and field operations are not modeled.");
-        ImGui.TextWrapped("No queue-time optimization, first-time/challenge-log rewards, party eligibility, consumable duration, full rested-pool depletion, level-crossing bonus changes, or Road-to multiplier is modeled. Duty Finder remains the final authority on registration.");
-        ImGui.TextWrapped("This initial build requires live-game validation. Future expansion roulette rules are intentionally not predicted. See README for estimate sources and the verification checklist.");
+        ImGui.TextUnformatted("EXP & equipment");
+        Note("Current-job EXP and equipped items refresh every 0.5 seconds. Jewelry icons are actual game item icons; hover for the name, inclusive level cutoff and current status. Dungeon estimates use projected duty level, not your current sync.");
+        ImGui.Spacing();
+        ImGui.TextUnformatted("Dungeon calculations");
+        Note("Sum game-data boss payouts once, rounded down per boss. Only unlocked, level-appropriate dungeons within their sync range and your item level are ranked. Overlevel penalties are not guessed.");
+        Note("Armoury: +100% below 90, +50% at 90+, when another standard combat job is higher. Heat of Battle / Squadron Battle Manual: strongest active 5/10/15% effect only, multiplying the base + armoury portion. Food, jewelry, rested and other selected bonuses are additive afterward.");
+        ImGui.Spacing();
+        ImGui.TextUnformatted("Food selection");
+        Note("Only your four main inventory bags are searched, including drinks. Highest EXP percentage wins, regardless of battle stats. Equal EXP prefers NQ, then lower required level. The red button selects the sorted inventory page; it never consumes food.");
+        ImGui.Spacing();
+        ImGui.TextUnformatted("Roulettes & limits");
+        Note("Ranges are coarse historical total-run observations, not guaranteed rewards. Daily reward and normal duty EXP are already included; food, jewelry and FC bonuses are not added again. Completed daily bonuses are omitted and never repeated in run counts.");
+        Note("No queue-time optimization, first-time/challenge-log rewards, party eligibility, buff expiration, rested-pool depletion, level-crossing bonus changes or Road-to multipliers. Duty Finder is the final authority on registration. Future expansion changes are not predicted.");
+        Note("Live-game verification is still required. See README for sources and the acceptance checklist.");
+    }
+
+    private void Note(string text)
+    {
+        using (smallFont.Push())
+        {
+            ImGui.Indent(8 * ImGui.GetIO().FontGlobalScale);
+            ImGui.TextWrapped(text);
+            ImGui.Unindent(8 * ImGui.GetIO().FontGlobalScale);
+        }
+    }
+
+    private const int ThemeColorCount = 25;
+
+    private void PushTheme()
+    {
+        var dark = config.DarkTheme;
+        var text = dark ? new Vector4(0.92f, 0.94f, 0.96f, 1) : new Vector4(0.12f, 0.16f, 0.2f, 1);
+        var background = dark ? new Vector4(0.10f, 0.12f, 0.15f, 1) : new Vector4(0.94f, 0.95f, 0.97f, 1);
+        var surface = dark ? new Vector4(0.19f, 0.23f, 0.28f, 1) : new Vector4(0.81f, 0.85f, 0.9f, 1);
+        var hover = dark ? new Vector4(0.28f, 0.36f, 0.44f, 1) : new Vector4(0.66f, 0.76f, 0.86f, 1);
+        var active = dark ? new Vector4(0.32f, 0.43f, 0.54f, 1) : new Vector4(0.54f, 0.68f, 0.81f, 1);
+        ImGui.PushStyleColor(ImGuiCol.Text, text);
+        ImGui.PushStyleColor(ImGuiCol.TextDisabled, dark ? new Vector4(0.6f, 0.65f, 0.7f, 1) : new Vector4(0.4f, 0.44f, 0.48f, 1));
+        ImGui.PushStyleColor(ImGuiCol.WindowBg, background);
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, background);
+        ImGui.PushStyleColor(ImGuiCol.PopupBg, background);
+        ImGui.PushStyleColor(ImGuiCol.TitleBg, surface);
+        ImGui.PushStyleColor(ImGuiCol.TitleBgActive, hover);
+        ImGui.PushStyleColor(ImGuiCol.TitleBgCollapsed, surface);
+        ImGui.PushStyleColor(ImGuiCol.FrameBg, surface);
+        ImGui.PushStyleColor(ImGuiCol.FrameBgHovered, hover);
+        ImGui.PushStyleColor(ImGuiCol.FrameBgActive, active);
+        ImGui.PushStyleColor(ImGuiCol.Button, surface);
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, hover);
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, active);
+        ImGui.PushStyleColor(ImGuiCol.Header, surface);
+        ImGui.PushStyleColor(ImGuiCol.HeaderHovered, hover);
+        ImGui.PushStyleColor(ImGuiCol.HeaderActive, active);
+        ImGui.PushStyleColor(ImGuiCol.Tab, surface);
+        ImGui.PushStyleColor(ImGuiCol.TabHovered, hover);
+        ImGui.PushStyleColor(ImGuiCol.TabActive, active);
+        ImGui.PushStyleColor(ImGuiCol.TableHeaderBg, surface);
+        ImGui.PushStyleColor(ImGuiCol.TableRowBg, Vector4.Zero);
+        ImGui.PushStyleColor(ImGuiCol.TableRowBgAlt, new Vector4(0.4f, 0.5f, 0.6f, 0.08f));
+        ImGui.PushStyleColor(ImGuiCol.CheckMark, text);
+        ImGui.PushStyleColor(ImGuiCol.PlotHistogram, active);
     }
 
     public void Dispose()
@@ -373,5 +486,6 @@ public sealed class Plugin : IDalamudPlugin
         Interface.UiBuilder.OpenMainUi -= Toggle;
         Interface.UiBuilder.OpenConfigUi -= Toggle;
         Commands.RemoveHandler("/levelbuddy");
+        smallFont.Dispose();
     }
 }

@@ -13,7 +13,7 @@ public sealed record PlayerProgress(uint JobId, string JobName, int Level, int C
     public int EffectiveLevel => SyncedLevel is > 0 ? Math.Min(Level, SyncedLevel.Value) : Level;
 }
 
-public sealed record EquippedExpBonus(uint ItemId, string Name, int Percent, int MaxLevel);
+public sealed record EquippedExpBonus(uint ItemId, string Name, int Percent, int MaxLevel, uint IconId = 0);
 
 public static class EquipmentExperience
 {
@@ -30,9 +30,9 @@ public static class EquipmentExperience
         [52439] = (30, 100), // Halone's Earring
     };
 
-    public static EquippedExpBonus? Find(uint itemId, string localizedName) =>
+    public static EquippedExpBonus? Find(uint itemId, string localizedName, uint iconId = 0) =>
         Jewelry.TryGetValue(itemId, out var bonus)
-            ? new(itemId, localizedName, bonus.Percent, bonus.MaxLevel)
+            ? new(itemId, localizedName, bonus.Percent, bonus.MaxLevel, iconId)
             : null;
 
     public static int PercentAtLevel(IReadOnlyList<EquippedExpBonus> equipment, int effectiveLevel)
@@ -51,7 +51,42 @@ public sealed record DutyReward(uint Id, string Name, int RequiredLevel, int Syn
 public sealed record RouletteReward(byte Id, string Name, int RequiredLevel, int RequiredItemLevel,
     bool Unlocked, bool DailyComplete);
 
-public readonly record struct BonusOptions(int FoodPercent, bool Rested, int OtherPercent);
+public readonly record struct BonusOptions(int FoodPercent, bool Rested, int OtherPercent, int CompanyPercent = 0);
+
+public sealed record LevelingFood(uint ItemId, string Name, uint IconId, int Percent, bool HighQuality,
+    int RequiredLevel, int Bag, int Slot);
+
+public static class ExperienceBuffs
+{
+    public static uint FoodRow(ushort statusParam) =>
+        statusParam >= 10000 ? (uint)(statusParam - 10000) : statusParam;
+
+    public static int CompanyPercent(IEnumerable<ushort> parameters)
+    {
+        var strongest = 0;
+        foreach (var parameter in parameters)
+        {
+            if (parameter is not (5 or 10 or 15))
+                throw new InvalidOperationException($"Unsupported Heat of Battle strength: {parameter}.");
+            strongest = Math.Max(strongest, parameter);
+        }
+        return strongest;
+    }
+
+    public static LevelingFood? BestFood(IEnumerable<LevelingFood> foods, int level) =>
+        foods.Where(f => f.Percent > 0 && f.RequiredLevel <= level)
+            .OrderByDescending(f => f.Percent)
+            .ThenBy(f => f.HighQuality)
+            .ThenBy(f => f.RequiredLevel)
+            .ThenBy(f => f.Bag).ThenBy(f => f.Slot).FirstOrDefault();
+
+    public static int InventoryTab(int displayIndex, int visibleSlots)
+    {
+        if (displayIndex is < 0 or >= 140 || visibleSlots is not (35 or 70 or 140))
+            throw new ArgumentOutOfRangeException(nameof(displayIndex), "Invalid inventory display position or layout.");
+        return displayIndex / visibleSlots;
+    }
+}
 
 public sealed record Recommendation(uint Id, bool IsRoulette, string Name, long LowExp, long HighExp,
     string Basis, int EquipmentPercent = 0)
@@ -85,11 +120,12 @@ public static class LevelingMath
     {
         if (options.FoodPercent is not (0 or 3 or 4))
             throw new ArgumentOutOfRangeException(nameof(options), "Food must be 0%, 3%, or 4%.");
-        if (options.OtherPercent is < 0 or > 1000 || armouryPercent < 0 || equipmentPercent < 0)
+        if (options.OtherPercent is < 0 or > 1000 || armouryPercent < 0 || equipmentPercent < 0 ||
+            options.CompanyPercent is not (0 or 5 or 10 or 15))
             throw new ArgumentOutOfRangeException(nameof(options), "Invalid combat EXP bonus.");
 
-        var multiplier = (100m + armouryPercent + options.FoodPercent + equipmentPercent +
-            (options.Rested ? 50 : 0) + options.OtherPercent) / 100m;
+        var multiplier = (100m + armouryPercent) * (100m + options.CompanyPercent) / 10000m +
+            (options.FoodPercent + equipmentPercent + (options.Rested ? 50 : 0) + options.OtherPercent) / 100m;
         long total = 0;
         foreach (var boss in bosses)
             total = checked(total + (long)decimal.Floor(boss * multiplier));

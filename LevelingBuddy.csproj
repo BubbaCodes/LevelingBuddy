@@ -1,12 +1,12 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Author>BubbaCodes</Author>
     <Name>Leveling Buddy</Name>
     <RepoUrl>https://github.com/BubbaCodes/LevelingBuddy</RepoUrl>
     <IconUrl>https://raw.githubusercontent.com/BubbaCodes/LevelingBuddy/main/images/icon.png</IconUrl>
     <Punchline>Plan your next level from your Character window.</Punchline>
-    <Description>Track job EXP and compare estimated EXP per duty completion. Open Duty Finder and choose when to queue.</Description>
+    <Description>Track job EXP in a compact themed window, detect food, FC bonuses and EXP jewelry, and compare estimated EXP per duty completion. Open Duty Finder and choose when to queue.</Description>
     <Tags>leveling;experience;utility</Tags>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>

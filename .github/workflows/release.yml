@@ -41,5 +41,5 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          gh release create "$env:GITHUB_REF_NAME" .\LevelingBuddy.zip --title "Leveling Buddy $env:GITHUB_REF_NAME" --notes "Initial early-access release. Tracks job EXP, recommends duties by estimated EXP per completion, detects supported EXP jewelry, and opens Duty Finder without auto-queuing. Roulette ranges are approximate historical observations, not guaranteed rewards. In-game validation is still needed. Install instructions: https://github.com/BubbaCodes/LevelingBuddy#install-in-game"
+          gh release create "$env:GITHUB_REF_NAME" .\LevelingBuddy.zip --title "Leveling Buddy $env:GITHUB_REF_NAME" --generate-notes --notes "Early-access release. Compact light/dark UI with actual EXP-jewelry icons, active food and FC/manual bonus detection, and a red inventory-navigation button for the best leveling food. Recommends duties by estimated EXP per completion without auto-queuing or consuming food. Roulette ranges are approximate historical observations, not guaranteed rewards. Native buff detection and inventory navigation still need in-game validation. Install instructions: https://github.com/BubbaCodes/LevelingBuddy#install-in-game"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -11,8 +11,8 @@ using SheetInstanceContent = Lumina.Excel.Sheets.InstanceContent;
 namespace LevelingBuddy;
 
 public sealed record LevelingSnapshot(PlayerProgress Player, IReadOnlyList<DutyReward> Duties,
-    IReadOnlyList<RouletteReward> Roulettes, bool FoodActive, bool Unsynced, bool ExplorerMode,
-    IReadOnlyList<EquippedExpBonus> EquipmentBonuses);
+    IReadOnlyList<RouletteReward> Roulettes, int FoodPercent, int CompanyPercent, bool Unsynced, bool ExplorerMode,
+    IReadOnlyList<EquippedExpBonus> EquipmentBonuses, bool FoodInventoryReady, LevelingFood? BestFood);
 
 internal sealed unsafe class GameReader(IDataManager data, IObjectTable objects)
 {
@@ -87,11 +87,67 @@ internal sealed unsafe class GameReader(IDataManager data, IObjectTable objects)
                 content.Dtor(0);
             }
         }
-        var foodActive = false;
+        var foodPercent = 0;
+        var companyParameters = new List<ushort>();
         foreach (var status in player.StatusList)
-            foodActive |= status.StatusId == 48;
-        return new(progress, duties, dailyDuties, foodActive, finder->IsUnrestrictedParty, finder->IsExplorerMode,
-            equipment);
+        {
+            if (status.StatusId == 48)
+            {
+                var rowId = ExperienceBuffs.FoodRow(status.Param);
+                if (!data.GetExcelSheet<ItemFood>().TryGetRow(rowId, out var food) ||
+                    food.EXPBonusPercent is not (3 or 4))
+                    throw new InvalidOperationException($"Unsupported active meal: ItemFood row {rowId}.");
+                foodPercent = Math.Max(foodPercent, food.EXPBonusPercent);
+            }
+            if (status.StatusId == 365)
+                companyParameters.Add(status.Param);
+        }
+        var foods = ReadFoods(level);
+        return new(progress, duties, dailyDuties, foodPercent, ExperienceBuffs.CompanyPercent(companyParameters),
+            finder->IsUnrestrictedParty, finder->IsExplorerMode, equipment, foods.Ready, foods.Best);
+    }
+
+    private (bool Ready, LevelingFood? Best) ReadFoods(int level)
+    {
+        var inventory = InventoryManager.Instance();
+        if (inventory == null)
+            return (false, null);
+        var candidates = new List<LevelingFood>();
+        var items = data.GetExcelSheet<Item>();
+        var foods = data.GetExcelSheet<ItemFood>();
+        for (var bag = 0; bag < 4; bag++)
+        {
+            var container = inventory->GetInventoryContainer((InventoryType)((int)InventoryType.Inventory1 + bag));
+            if (container == null || !container->IsLoaded || container->Items == null)
+                return (false, null);
+            for (var slot = 0; slot < container->Size; slot++)
+            {
+                var item = container->GetInventorySlot(slot);
+                if (item == null)
+                    throw new InvalidOperationException($"Inventory bag {bag + 1}, slot {slot} is unavailable.");
+                var id = item->GetBaseItemId();
+                if (id == 0 || item->Quantity == 0)
+                    continue;
+                if (!items.TryGetRow(id, out var row))
+                    throw new InvalidOperationException($"Missing inventory Item row {id}.");
+                if (row.ItemAction.RowId == 0)
+                    continue;
+                var action = row.ItemAction.Value;
+                if (action.CondPVPOnly || action.CondLv > level)
+                    continue;
+                var hq = (item->Flags & InventoryItem.ItemFlags.HighQuality) != 0;
+                var status = hq ? action.DataHQ[0] : action.Data[0];
+                var foodId = hq ? action.DataHQ[1] : action.Data[1];
+                if (status != 48)
+                    continue;
+                if (!foods.TryGetRow(foodId, out var food))
+                    throw new InvalidOperationException($"Missing consumable ItemFood row {foodId}.");
+                if (food.EXPBonusPercent > 0)
+                    candidates.Add(new(id, row.Name.ToString(), row.Icon, food.EXPBonusPercent, hq,
+                        action.CondLv, bag, slot));
+            }
+        }
+        return (true, ExperienceBuffs.BestFood(candidates, level));
     }
 
     private List<EquippedExpBonus>? ReadEquipment()
@@ -115,7 +171,7 @@ internal sealed unsafe class GameReader(IDataManager data, IObjectTable objects)
                 continue;
             if (!items.TryGetRow(id, out var row))
                 throw new InvalidOperationException($"Missing equipped Item row {id}.");
-            var bonus = EquipmentExperience.Find(id, row.Name.ToString());
+            var bonus = EquipmentExperience.Find(id, row.Name.ToString(), row.Icon);
             if (bonus != null)
                 result.Add(bonus);
         }

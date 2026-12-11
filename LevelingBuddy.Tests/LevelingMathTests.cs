@@ -47,7 +47,7 @@ public sealed class LevelingMathTests
     {
         RouletteReward[] roulettes = [new(1, "Leveling", 16, 0, true, false)];
         var off = Assert.Single(LevelingMath.Rank(Player(), [], roulettes, new(0, false, 0), true));
-        var on = Assert.Single(LevelingMath.Rank(Player(), [], roulettes, new(4, true, 15), true));
+        var on = Assert.Single(LevelingMath.Rank(Player(), [], roulettes, new(4, true, 15, 15), true));
         Assert.Equal(off, on);
         Assert.Empty(LevelingMath.Rank(Player(), [], [roulettes[0] with { DailyComplete = true }], default, true));
         Assert.Single(LevelingMath.Rank(Player(), [], roulettes, default, true));
@@ -64,6 +64,92 @@ public sealed class LevelingMathTests
         Assert.True(noFood[0].IsRoulette);
         Assert.False(food[0].IsRoulette);
         Assert.Equal(4528, food[0].LowExp);
+    }
+
+    [Theory]
+    [InlineData(0, 100, 2000)]
+    [InlineData(5, 100, 2100)]
+    [InlineData(10, 100, 2200)]
+    [InlineData(15, 100, 2300)]
+    [InlineData(5, 50, 1575)]
+    [InlineData(10, 50, 1650)]
+    [InlineData(15, 50, 1725)]
+    [InlineData(15, 0, 1150)]
+    public void CompanyBuffMultipliesBaseAndArmouryOnly(int company, int armoury, long expected)
+    {
+        Assert.Equal(expected, LevelingMath.BossExperience([1000], armoury, new(0, false, 0, company)));
+    }
+
+    [Fact]
+    public void CompanyBuffDoesNotMultiplyOtherBonusesAndRoundsPerBoss()
+    {
+        Assert.Equal(771, LevelingMath.BossExperience([101, 101, 101], 50, new(3, true, 7, 10), 30));
+        Assert.Equal(15, ExperienceBuffs.CompanyPercent([5, 15, 10, 15]));
+        Assert.Equal(0, ExperienceBuffs.CompanyPercent([]));
+        Assert.Throws<InvalidOperationException>(() => ExperienceBuffs.CompanyPercent([10, 7]));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            LevelingMath.BossExperience([1000], 50, new(3, false, 0, 7)));
+    }
+
+    [Fact]
+    public void CompanyBuffChangesDungeonRankingWithoutChangingTheRouletteRange()
+    {
+        var player = Player() with { RequiredExp = 10_000 };
+        DutyReward[] duties = [new(1, "Dungeon", 91, 92, 630, true, new uint[] { 2960 })];
+        RouletteReward[] roulettes = [new(1, "Leveling", 16, 0, true, false)];
+        var off = LevelingMath.Rank(player, duties, roulettes, default, true);
+        var on = LevelingMath.Rank(player, duties, roulettes, new(0, false, 0, 10), true);
+        Assert.True(off[0].IsRoulette);
+        Assert.False(on[0].IsRoulette);
+        Assert.Equal(4884, on[0].LowExp);
+        Assert.Equal(off[0], on[1]);
+        Assert.Equal(off, LevelingMath.Rank(player, duties, roulettes, default, true));
+    }
+
+    [Theory]
+    [InlineData(173, 10173, 173u)]
+    [InlineData(274, 10274, 274u)]
+    public void NormalAndHqMealStatusesResolveTheSameFoodRow(ushort normal, ushort hq, uint row)
+    {
+        Assert.Equal(row, ExperienceBuffs.FoodRow(normal));
+        Assert.Equal(row, ExperienceBuffs.FoodRow(hq));
+    }
+
+    [Fact]
+    public void FoodSelectionPrefersExpThenPreservesHqAndIgnoresUnusableFood()
+    {
+        var ordinary = new LevelingFood(4650, "Boiled Egg", 1, 3, false, 1, 0, 0);
+        var rare = new LevelingFood(20931, "Fat Choco Choco", 2, 4, true, 1, 3, 30);
+        Assert.Equal(rare, ExperienceBuffs.BestFood([ordinary, rare], 20));
+        var nqRare = rare with { HighQuality = false, Bag = 2 };
+        Assert.Equal(nqRare, ExperienceBuffs.BestFood([rare, nqRare], 20));
+        Assert.Equal(ordinary, ExperienceBuffs.BestFood([ordinary, rare with { RequiredLevel = 21 }], 20));
+        Assert.Null(ExperienceBuffs.BestFood([rare with { RequiredLevel = 21 }], 20));
+        Assert.Null(ExperienceBuffs.BestFood([], 20));
+        Assert.Null(ExperienceBuffs.BestFood([ordinary with { Percent = 0 }], 20));
+    }
+
+    [Fact]
+    public void EqualExpFoodSelectionUsesLevelThenStableBagSlotOrder()
+    {
+        var food = new LevelingFood(1, "Meal", 1, 3, false, 1, 0, 3);
+        Assert.Equal(food, ExperienceBuffs.BestFood([
+            food with { RequiredLevel = 20, Slot = 0 },
+            food with { Bag = 1, Slot = 0 },
+            food with { Slot = 4 }, food], 20));
+    }
+
+    [Theory]
+    [InlineData(34, 35, 0)]
+    [InlineData(35, 35, 1)]
+    [InlineData(69, 70, 0)]
+    [InlineData(70, 70, 1)]
+    [InlineData(139, 35, 3)]
+    [InlineData(139, 70, 1)]
+    [InlineData(139, 140, 0)]
+    public void SortedDisplayPositionSelectsThePageForEachInventoryLayout(int position, int slots, int tab)
+    {
+        Assert.Equal(tab, ExperienceBuffs.InventoryTab(position, slots));
     }
 
     [Fact]

@@ -27,20 +27,33 @@ Dalamud API 15 is required.
 - `/levelbuddy` opens/closes it independently; automatic following can be disabled.
 - Displays the current class/job, actual level, EXP progress, and EXP remaining.
   Refreshes every half second while visible, including after job changes.
+- Compact, resizable 480x440 default layout with padded sections, smaller
+  indented calculation notes, and scrollable duty results. Light theme is the
+  default; **Settings > Dark theme** saves a plugin-local dark theme without
+  changing other plugins. Existing windows resize once on upgrade; subsequent
+  manual resizing is preserved. Sizes follow Dalamud's global UI scale.
 - Ranks modeled duties by **estimated EXP per completion**, not EXP per minute.
   Roulette ranges are sorted by midpoint; overlapping ranges mean the first row
   is not guaranteed to award the most EXP.
-- Select a row in **Recommended duties**, then **Open selected duty in Duty Finder**.
+- Select a row in **Duties**, then **Open selected duty**.
   You still choose Register and Commence yourself. No automatic registration,
   commencement, food consumption, or Duty Finder setting changes.
-- Food planning toggle: standard **+3%**, or rare event food **+4%**
-  (for example Fat Choco Choco). Well Fed detection reminds you to eat but does
-  not identify the meal's EXP percentage.
+- Detects Well Fed and reads the actual meal's **+3%** or rare **+4%** EXP bonus
+  from game data, including HQ meals. **Include detected food EXP** can exclude
+  it from estimates; absent food never adds a hypothetical bonus.
+- When food is missing, a red button opens the inventory page containing the
+  highest-EXP usable food in your four main bags, accounting for inventory
+  sorting and normal/expanded/open-all inventory layouts. Drinks count too.
+  Selection ignores battle stats; equal EXP prefers NQ, then lower required
+  level, then bag/slot order. Hover the button for the selected meal's name.
+  No food is consumed automatically.
+- Automatically includes active **Heat of Battle** FC buffs or **Squadron Battle
+  Manual**, using the strongest 5/10/15% effect only, never adding both together.
 - Automatic armoury bonus; optional full-run rested assumption and manually entered
   additional additive combat bonuses. Settings are saved through Dalamud.
 - Automatically reads equipped EXP-bonus jewelry, recalculating after equipment
-  and job changes. The window lists detected pieces, their bonuses, inclusive
-  level limits, and whether each is currently active or inactive.
+  and job changes. Displays each piece's actual game icon; hover for its name,
+  bonus, inclusive level limit, and active/inactive state.
 - Daily roulette completion is read from the game's current state, not a local
   date or character-agnostic checklist. Completed daily bonuses are excluded.
 
@@ -50,7 +63,10 @@ Dalamud API 15 is required.
 
 The local `InstanceContent` sheet supplies `BossExp` and `FinalBossExp`. Each is
 counted once. The separate `InstanceClearExp` field is **not added on top**.
-Bonuses are additive and each boss payout is rounded down before summing.
+Each boss payout is rounded down before summing. The multiplier is:
+
+`(1 + armoury/100) * (1 + FC-or-manual/100) + (food + jewelry + rested + other)/100`
+
 Food applies to eligible boss EXP, not to daily roulette or other fixed rewards.
 
 ### Equipped EXP jewelry
@@ -94,6 +110,27 @@ that amount to avoid double-counting it now that detection is automatic.**
 Armoury is +100% below level 90 or +50% at 90+, provided another standard combat
 class/job is higher. Shared class/job EXP is read through the game's own API.
 
+Heat of Battle's active status parameter supplies the 5%, 10%, or 15% strength.
+The FC action and Squadron Battle Manual do not stack: the strongest active
+effect is counted once. This effect multiplies the base plus armoury portion,
+not food/jewelry/rested/other bonuses. For example, +100% armoury with a 10% FC
+effect gives 2.2x before other bonuses; +50% armoury gives 1.65x.
+
+Food uses Well Fed's ItemFood row parameter (HQ encoding is decoded) and the
+sheet's EXPBonusPercent, not its combat-stat bonuses. The old rare-food planning
+assumption is no longer used. Unknown active meal data or FC strengths explicitly
+disable estimates with an error and a diagnostic in `/xllog`, rather than
+silently assuming a percentage. These native status encodings still require
+the live-game checks below.
+
+Food searching waits for all four main bags to load. Retainers and saddlebags are
+not searched. If no eligible food exists, the red button says so and opens
+inventory without claiming to have found any. Navigation rechecks the physical
+item and resolves its sorted display position before selecting a page. An item
+that moves or an inventory layout/sort that fails to become ready produces a
+visible notice and log warning, not a guessed page. Read the resulting page/slot
+notice and use the food manually.
+
 Only unlocked dungeons within the current job's required/synced level range and
 equipped average item level are modeled. Older duties past their sync range are
 omitted rather than guessing their overlevel penalty. This can leave no dungeon
@@ -103,8 +140,9 @@ Estimates assume a normal synced run. Unrestricted Party / Explorer Mode produce
 a warning. Gear, party composition, and other registration rules remain subject
 to Duty Finder validation. Bonus changes mid-run or on leveling, rested-pool
 depletion, food expiration, first-time rewards, challenge logs, and multiplicative
-Road-to bonuses are not modeled. Manually entered other gear/FC/manual bonuses must
-actually apply at the duty's synced level. Do not double-count bonuses.
+Road-to bonuses are not modeled. Manually entered other gear bonuses must
+actually apply at the duty's synced level. **Remove any FC/manual or jewelry
+amount previously entered under Other bonus**, since these are now detected.
 
 ### Daily roulettes
 
@@ -138,6 +176,7 @@ disables recommendations until the current reward policy is reviewed.
 ### Sources
 
 - [EXP mechanics, food, armoury, and boss EXP](https://ffxiv.consolegameswiki.com/wiki/Experience)
+- [Heat of Battle III and Squadron Battle Manual non-stacking](https://ffxiv.consolegameswiki.com/wiki/The_Heat_of_Battle_III)
 - [Brand-new Ring stacking and level sync](https://ffxiv.consolegameswiki.com/wiki/Brand-new_Ring)
 - [Azeyma's Earrings level limit and level sync](https://ffxiv.consolegameswiki.com/wiki/Azeyma%27s_Earrings)
 - [Roulette mechanics and variable rewards](https://ffxiv.consolegameswiki.com/wiki/Duty_Roulette)
@@ -171,13 +210,13 @@ Update the project version and the matching four-component `AssemblyVersion`
 in `repo.json` together. Run the tests and Release build above, then:
 
 ```powershell
-.\ValidateRelease.ps1 -Tag v0.1.0
-git tag -a v0.1.0 -m "Release Leveling Buddy 0.1.0"
+.\ValidateRelease.ps1 -Tag v0.2.0
+git tag -a v0.2.0 -m "Release Leveling Buddy 0.2.0"
 git push origin main
-git push origin v0.1.0
+git push origin v0.2.0
 ```
 
-Use the new version instead of `0.1.0` for subsequent releases. The tag workflow
+Use the new version instead of `0.2.0` for subsequent releases. The tag workflow
 tests, builds, validates the feed against the packaged manifest, and publishes
 `LevelingBuddy.zip` as a GitHub release asset. The custom repository's stable
 download URLs resolve to the latest published release. The public icon is
@@ -205,3 +244,15 @@ served from `images/icon.png` on the default branch.
    changes, stacking, and each inclusive cutoff and the following level. Confirm
    ordinary similarly named jewelry and glamours do not grant bonuses. Check
    synced activation and a next-duty estimate with a different projected level.
+9. Verify the compact size migrates once, manual resizing persists, and light/dark
+   themes remain readable without affecting other plugins. Check small notes,
+   padding, jewelry icons/tooltips, scrolling, and different global UI scales.
+10. Test no food, normal/HQ +3% meals, rare +4% meals, expiration, and the
+    detected-food opt-out. Compare the displayed bonus with the actual meal.
+11. Put +3% and +4% food/drinks on different pages; verify the red button chooses
+    EXP over battle stats. Test NQ/HQ ties, sorted inventories, all three bag
+    layouts, missing food, unloaded bags, moving items during opening, and
+    opening inventory while the Character window closes. Nothing is consumed.
+12. Check Heat of Battle I/II/III and Squadron Battle Manual: displayed 5/10/15%,
+    no stacking, expiration/removal, and correct boss payouts with and without
+    armoury, food, jewelry and rested. Roulette ranges must remain unchanged.
