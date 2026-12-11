@@ -1,0 +1,19 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <Author>BubbaCodes</Author>
+    <Name>Leveling Buddy</Name>
+    <RepoUrl>https://github.com/BubbaCodes/LevelingBuddy</RepoUrl>
+    <IconUrl>https://raw.githubusercontent.com/BubbaCodes/LevelingBuddy/main/images/icon.png</IconUrl>
+    <Punchline>Plan your next level from your Character window.</Punchline>
+    <Description>Track job EXP and compare estimated EXP per duty completion. Open Duty Finder and choose when to queue.</Description>
+    <Tags>leveling;experience;utility</Tags>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="LevelingBuddy.Tests\**\*.cs" />
+    <None Include="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

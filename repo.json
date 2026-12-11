@@ -1,0 +1,20 @@
+[
+  {
+    "Author": "BubbaCodes",
+    "Name": "Leveling Buddy",
+    "Description": "Track job EXP, detect EXP-bonus jewelry, and compare estimated EXP per duty completion. Roulette rewards are approximate; live-game validation is still needed.",
+    "Punchline": "Plan your next level from your Character window.",
+    "InternalName": "LevelingBuddy",
+    "AssemblyVersion": "0.1.0.0",
+    "IconUrl": "https://raw.githubusercontent.com/BubbaCodes/LevelingBuddy/main/images/icon.png",
+    "RepoUrl": "https://github.com/BubbaCodes/LevelingBuddy",
+    "ApplicableVersion": "any",
+    "Tags": ["leveling", "experience", "utility"],
+    "DalamudApiLevel": 15,
+    "IsHide": false,
+    "IsTestingExclusive": false,
+    "DownloadLinkInstall": "https://github.com/BubbaCodes/LevelingBuddy/releases/latest/download/LevelingBuddy.zip",
+    "DownloadLinkTesting": "https://github.com/BubbaCodes/LevelingBuddy/releases/latest/download/LevelingBuddy.zip",
+    "DownloadLinkUpdate": "https://github.com/BubbaCodes/LevelingBuddy/releases/latest/download/LevelingBuddy.zip"
+  }
+]

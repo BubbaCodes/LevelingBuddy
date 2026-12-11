@@ -1,0 +1,45 @@
+name: Release Leveling Buddy
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Download Dalamud
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile dalamud.zip
+          Expand-Archive -Force dalamud.zip "$env:AppData\XIVLauncher\addon\Hooks\dev"
+
+      - name: Test
+        run: dotnet test .\LevelingBuddy.Tests\LevelingBuddy.Tests.csproj --configuration Release
+
+      - name: Build plugin
+        run: dotnet build .\LevelingBuddy.csproj --configuration Release
+
+      - name: Validate release
+        shell: pwsh
+        run: |
+          .\ValidateRelease.ps1 -Tag "$env:GITHUB_REF_NAME"
+          Copy-Item '.\bin\Release\LevelingBuddy\latest.zip' '.\LevelingBuddy.zip'
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" .\LevelingBuddy.zip --title "Leveling Buddy $env:GITHUB_REF_NAME" --notes "Initial early-access release. Tracks job EXP, recommends duties by estimated EXP per completion, detects supported EXP jewelry, and opens Duty Finder without auto-queuing. Roulette ranges are approximate historical observations, not guaranteed rewards. In-game validation is still needed. Install instructions: https://github.com/BubbaCodes/LevelingBuddy#install-in-game"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
